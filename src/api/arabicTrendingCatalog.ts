@@ -67,7 +67,7 @@ export const TOP_40_ARABIC_ARTISTS: readonly ArabicArtistSeed[] = [
   { artistAr: "هند البحرينية", artistEn: "Hind Al Bahrainia", aliasesEn: ["Hind Al Bahrainia"], country: "Bahrain", basePopularity: 866 },
 ];
 
-const JIOSAAVN_API_BASE = "https://elitejiosaavn-api.vercel.app/api";
+const JIOSAAVN_API_BASE = "/__void_api/saavn";
 const DEEP_CATALOG_STORAGE_KEY = "void-arabic-deep-catalog-v8";
 const ARTWORK_STORAGE_KEY = "void-arabic-art-v9";
 const STICKY_COVER_STORAGE_KEY = "void-sticky-covers-v9";
@@ -866,7 +866,7 @@ export async function resolveAndLockTrackCover(track: any): Promise<string> {
       for (const q of queries) {
         try {
           const res = await fetch(
-            `https://elitejiosaavn-api.vercel.app/api/search/songs?query=${encodeURIComponent(q)}&page=1&limit=6`
+            `${JIOSAAVN_API_BASE}/search/songs?query=${encodeURIComponent(q)}&page=1&limit=6`
           );
           if (res.ok) {
             const json: any = await res.json();

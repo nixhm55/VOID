@@ -11,9 +11,13 @@ export type { QualityTier, SearchResult };
 export { detectTrackQuality, formatProviderLabel, getTrackQualityBadge };
 
 const JIOSAAVN_MIRRORS = [
+  "/__void_api/saavn",
+  "https://saavn.sumit.co/api",
+  "https://saavn.dev/api",
+  "https://jiosaavn-api-privatecvc2.vercel.app",
   "https://elitejiosaavn-api.vercel.app/api",
 ];
-const JIOSAAVN_TIMEOUT_MS = 5500;
+const JIOSAAVN_TIMEOUT_MS = 6500;
 
 export interface ArtistResult {
   id: string;
@@ -313,44 +317,43 @@ export async function fetchArtist(
     return null;
   }
 
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 5000);
+  for (const mirror of JIOSAAVN_MIRRORS) {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 5000);
+    try {
+      const endpoint = mirror.startsWith("/__void_api/")
+        ? `${mirror}/artists/by-name?query=${encodeURIComponent(cleanName)}`
+        : `${mirror}/search/artists?query=${encodeURIComponent(cleanName)}&limit=1`;
+      const response = await fetch(endpoint, { signal: controller.signal });
+      if (!response.ok) continue;
 
-  try {
-    const response = await fetch(
-      `${JIOSAAVN_MIRRORS[0]}/artists/by-name?query=${encodeURIComponent(cleanName)}`,
-      { signal: controller.signal }
-    );
+      const json = await response.json();
+      const artist: JioArtistProfile | null =
+        json?.data?.artist ||
+        (Array.isArray(json?.data?.results) ? json.data.results[0] : null) ||
+        (Array.isArray(json?.results) ? json.results[0] : null) ||
+        (json?.data?.name ? json.data : null) ||
+        json?.result ||
+        null;
 
-    if (!response.ok) {
-      return null;
+      if (!artist || !artist.name) continue;
+
+      const image = getArtistImage(artist);
+      if (!image) continue;
+
+      return {
+        id: String(artist.id || ""),
+        name: artist.name,
+        image,
+      };
+    } catch {
+      // Try next mirror
+    } finally {
+      clearTimeout(timeout);
     }
-
-    const json = await response.json();
-
-    const artist: JioArtistProfile =
-      json?.data?.artist || json?.data || json?.result || null;
-
-    if (!artist || !artist.name) {
-      return null;
-    }
-
-    const image = getArtistImage(artist);
-
-    if (!image) {
-      return null;
-    }
-
-    return {
-      id: String(artist.id || ""),
-      name: artist.name,
-      image,
-    };
-  } catch {
-    return null;
-  } finally {
-    clearTimeout(timeout);
   }
+
+  return null;
 }
 
 export async function fetchRecommendationsByMood(mood: string): Promise<SearchResult[]> {

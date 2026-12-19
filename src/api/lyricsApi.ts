@@ -31,6 +31,8 @@ interface CachedLyricsEntry {
 }
 
 const JIOSAAVN_MIRRORS = [
+  "/__void_api/saavn",
+  "https://saavn.sumit.co/api",
   "https://saavn.dev/api",
   "https://elitejiosaavn-api.vercel.app/api",
 ];

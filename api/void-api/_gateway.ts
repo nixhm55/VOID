@@ -3,6 +3,12 @@ import fs from 'node:fs';
 import crypto from 'node:crypto';
 import { execFile } from 'node:child_process';
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import {
+  saavnSearchSongs,
+  saavnSearchArtists,
+  saavnArtistSongs,
+  saavnGetSongById,
+} from './_saavn.js';
 
 const projectRoot = process.cwd();
 const cutoutInFlight = new Map<string, Promise<Buffer | null>>();
@@ -186,15 +192,20 @@ const INNERTUBE_CLIENTS = [
 
 const PIPED_INSTANCES = [
   'https://pipedapi.kavin.rocks',
+  'https://api.piped.private.coffee',
+  'https://pipedapi.ducks.party',
+  'https://api-piped.mha.fi',
+  'https://piped-api.garudalinux.org',
   'https://pipedapi.tokhmi.xyz',
   'https://pipedapi.moomoo.me',
   'https://pipedapi.syncpundit.io',
 ];
 
 const INVIDIOUS_INSTANCES = [
-  'https://inv.tux.pizza',
+  'https://inv.nadeko.net',
   'https://invidious.nerdvpn.de',
   'https://yewtu.be',
+  'https://inv.tux.pizza',
 ];
 
 const THIRD_PARTY_LOSSLESS_GATEWAYS = [
@@ -460,20 +471,9 @@ async function resolveYouTubeDirectStreamServer(
       .filter((t) => t.length >= 3);
 
     for (const q of candidateQueries) {
-      const jioCtrl = new AbortController();
-      const jioTimer = setTimeout(() => jioCtrl.abort(), 3200);
       try {
-        const jioRes = await fetch(
-          `https://elitejiosaavn-api.vercel.app/api/search/songs?query=${encodeURIComponent(q)}&page=1&limit=6`,
-          { signal: jioCtrl.signal }
-        );
-        if (jioRes.ok) {
-          const jioJson: any = await jioRes.json();
-          const songs: any[] = Array.isArray(jioJson?.data?.results)
-            ? jioJson.data.results
-            : Array.isArray(jioJson?.results)
-              ? jioJson.results
-              : [];
+        const songs: any[] = await saavnSearchSongs(q, 1, 6);
+        if (songs.length > 0) {
           for (const song of songs) {
             const songLang = String(song?.language || '').toLowerCase();
             if (isArabicQuery && songLang && songLang !== 'arabic' && songLang !== 'english') continue;
@@ -501,8 +501,6 @@ async function resolveYouTubeDirectStreamServer(
         }
       } catch {
         // Ignore and try next query
-      } finally {
-        clearTimeout(jioTimer);
       }
     }
   } catch {
@@ -837,11 +835,8 @@ async function queryThirdPartyLosslessServer(query: string): Promise<any[]> {
     const fallbackController = new AbortController();
     const fallbackTimeout = setTimeout(() => fallbackController.abort(), 3800);
     try {
-      const [saavnRes, itunesRes] = await Promise.allSettled([
-        fetch(
-          `https://elitejiosaavn-api.vercel.app/api/search/songs?query=${encodeURIComponent(query)}&page=1&limit=4`,
-          { signal: fallbackController.signal }
-        ),
+      const [saavnSongsRes, itunesRes] = await Promise.allSettled([
+        saavnSearchSongs(query, 1, 4),
         fetch(
           `https://itunes.apple.com/search?term=${encodeURIComponent(query)}&entity=song&limit=5`,
           { signal: fallbackController.signal }
@@ -857,9 +852,8 @@ async function queryThirdPartyLosslessServer(query: string): Promise<any[]> {
         }
       }
 
-      if (saavnRes.status === 'fulfilled' && saavnRes.value.ok) {
-        const json: any = await saavnRes.value.json();
-        const songs: any[] = Array.isArray(json?.data?.results) ? json.data.results : Array.isArray(json?.results) ? json.results : [];
+      if (saavnSongsRes.status === 'fulfilled' && Array.isArray(saavnSongsRes.value) && saavnSongsRes.value.length > 0) {
+        const songs: any[] = saavnSongsRes.value;
         for (const song of songs.slice(0, 3)) {
           const songId = String(song?.id || '').trim();
           if (!songId) continue;
@@ -918,6 +912,62 @@ export function createVoidGatewayHandler() {
     }
 
     const parsed = new URL(rawUrl, 'http://localhost');
+
+    // Self-Hosted Official JioSaavn API Gateway (direct api.php + DES-ECB decryptor + mirror failover)
+    if (parsed.pathname.startsWith('/__void_api/saavn/')) {
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.setHeader('Access-Control-Allow-Origin', '*');
+      const subPath = parsed.pathname.slice('/__void_api/saavn'.length);
+      try {
+        if (subPath === '/search/songs') {
+          const query = (parsed.searchParams.get('query') || parsed.searchParams.get('q') || '').trim();
+          const page = Math.max(1, Number(parsed.searchParams.get('page')) || 1);
+          const limit = Math.min(40, Math.max(1, Number(parsed.searchParams.get('limit')) || 20));
+          const results = query ? await saavnSearchSongs(query, page, limit) : [];
+          res.statusCode = 200;
+          res.end(JSON.stringify({ success: true, data: { total: results.length, start: (page - 1) * limit + 1, results } }));
+          return;
+        }
+        if (subPath === '/search/artists') {
+          const query = (parsed.searchParams.get('query') || parsed.searchParams.get('q') || '').trim();
+          const limit = Math.min(20, Math.max(1, Number(parsed.searchParams.get('limit')) || 5));
+          const results = query ? await saavnSearchArtists(query, limit) : [];
+          res.statusCode = 200;
+          res.end(JSON.stringify({ success: true, data: { results } }));
+          return;
+        }
+        if (subPath === '/artists/by-name') {
+          const query = (parsed.searchParams.get('query') || parsed.searchParams.get('q') || '').trim();
+          const results = query ? await saavnSearchArtists(query, 3) : [];
+          res.statusCode = 200;
+          res.end(JSON.stringify({ success: true, data: { artist: results[0] || null } }));
+          return;
+        }
+        const artistSongsMatch = subPath.match(/^\/artists\/([^/]+)\/songs$/);
+        if (artistSongsMatch) {
+          const artistId = decodeURIComponent(artistSongsMatch[1]);
+          const page = Math.max(0, Number(parsed.searchParams.get('page')) || 0);
+          const songs = await saavnArtistSongs(artistId, page);
+          res.statusCode = 200;
+          res.end(JSON.stringify({ success: true, data: { songs } }));
+          return;
+        }
+        const songByIdMatch = subPath.match(/^\/songs\/([^/]+)$/);
+        if (songByIdMatch) {
+          const songId = decodeURIComponent(songByIdMatch[1]);
+          const song = await saavnGetSongById(songId);
+          res.statusCode = 200;
+          res.end(JSON.stringify({ success: true, data: song ? [song] : [] }));
+          return;
+        }
+        res.statusCode = 404;
+        res.end(JSON.stringify({ success: false, error: 'Unknown Saavn endpoint' }));
+      } catch (err: any) {
+        res.statusCode = 500;
+        res.end(JSON.stringify({ success: false, error: err?.message || 'Saavn gateway error' }));
+      }
+      return;
+    }
 
     // 0. Artist Photo Background Removal Endpoint (macOS Apple Vision Neural Person Cutout + Disk Cache)
     if (parsed.pathname === '/__void_api/artist-cutout') {
@@ -1941,7 +1991,7 @@ export function createVoidGatewayHandler() {
             }
 
             // Also check saavn.dev & elitejiosaavn mirrors
-            for (const base of ['https://saavn.dev/api', 'https://elitejiosaavn-api.vercel.app/api']) {
+            for (const base of ['https://saavn.sumit.co/api', 'https://saavn.dev/api', 'https://jiosaavn-api-privatecvc2.vercel.app', 'https://elitejiosaavn-api.vercel.app/api']) {
               const sRes = await fetch(
                 `${base}/search/songs?query=${encodeURIComponent(sq)}&page=1&limit=6`,
                 { signal: ctrl.signal }
@@ -3222,12 +3272,12 @@ export function createVoidGatewayHandler() {
         const jioFetchTasks: Promise<any>[] = [];
         jioSearchQueries.forEach((q, qIdx) => {
           jioFetchTasks.push(
-            fetch(`https://elitejiosaavn-api.vercel.app/api/search/songs?query=${encodeURIComponent(q)}&page=1&limit=40`).then(r => r.ok ? r.json() : null)
+            saavnSearchSongs(q, 1, 40).then(results => ({ data: { results } }))
           );
           if (qIdx < 2) {
             jioFetchTasks.push(
-              fetch(`https://elitejiosaavn-api.vercel.app/api/search/songs?query=${encodeURIComponent(q)}&page=2&limit=40`).then(r => r.ok ? r.json() : null),
-              fetch(`https://elitejiosaavn-api.vercel.app/api/search/songs?query=${encodeURIComponent(q)}&page=3&limit=40`).then(r => r.ok ? r.json() : null)
+              saavnSearchSongs(q, 2, 40).then(results => ({ data: { results } })),
+              saavnSearchSongs(q, 3, 40).then(results => ({ data: { results } }))
             );
           }
         });
@@ -3239,7 +3289,7 @@ export function createVoidGatewayHandler() {
             const artistSearchQueries = Array.from(new Set([canonicalArtist, ...allArtistAliases.filter(a => /[A-Za-z]/.test(a))].slice(0, 3)));
             const searchSettled = await Promise.allSettled(
               artistSearchQueries.map(aq =>
-                fetch(`https://elitejiosaavn-api.vercel.app/api/search/artists?query=${encodeURIComponent(aq)}&limit=5`).then(r => r.ok ? r.json() : null)
+                saavnSearchArtists(aq, 5).then(results => ({ data: { results } } as any))
               )
             );
             const matchedIds = new Set<string>();
@@ -3258,8 +3308,8 @@ export function createVoidGatewayHandler() {
             if (idList.length > 0) {
               const songPagesSettled = await Promise.allSettled(
                 idList.flatMap(id => [
-                  fetch(`https://elitejiosaavn-api.vercel.app/api/artists/${encodeURIComponent(id)}/songs?page=0&sortBy=popularity&sortOrder=desc`).then(r => r.ok ? r.json() : null),
-                  fetch(`https://elitejiosaavn-api.vercel.app/api/artists/${encodeURIComponent(id)}/songs?page=1&sortBy=popularity&sortOrder=desc`).then(r => r.ok ? r.json() : null),
+                  saavnArtistSongs(id, 0).then(songs => ({ data: { songs } } as any)),
+                  saavnArtistSongs(id, 1).then(songs => ({ data: { songs } } as any)),
                 ])
               );
               for (const sp of songPagesSettled) {
@@ -3407,7 +3457,7 @@ export function createVoidGatewayHandler() {
           if (topChartTitles.length > 0) {
             const targetedSettled = await Promise.allSettled(
               topChartTitles.slice(0, 12).map(tTitle =>
-                fetch(`https://elitejiosaavn-api.vercel.app/api/search/songs?query=${encodeURIComponent(`${tTitle} ${canonicalArtist}`)}&page=1&limit=8`).then(r => r.ok ? r.json() : null)
+                saavnSearchSongs(`${tTitle} ${canonicalArtist}`, 1, 8).then(results => ({ data: { results } } as any))
               )
             );
             for (const ts of targetedSettled) {

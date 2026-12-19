@@ -565,7 +565,7 @@ export const MULTI_LANG_TOP_40_ARTISTS: Record<string, LanguageCatalogConfig> = 
   },
 };
 
-const JIOSAAVN_API_BASE = "https://elitejiosaavn-api.vercel.app/api";
+const JIOSAAVN_API_BASE = "/__void_api/saavn";
 const MULTI_LANG_CACHE_PREFIX = "void-multilang-deep-v8:";
 
 function rememberCatalogCover(track: any, coverUrl: string): void {

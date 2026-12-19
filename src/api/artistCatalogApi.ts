@@ -33,7 +33,7 @@ export interface CanonicalArtistProfile {
 }
 
 const ARTIST_TOP100_CACHE_PREFIX = 'void-artist-top100-v5:';
-const JIOSAAVN_API_BASE = 'https://elitejiosaavn-api.vercel.app/api';
+const JIOSAAVN_API_BASE = '/__void_api/saavn';
 const memoryArtistSearchCache = new Map<string, CanonicalArtistProfile[]>();
 const memoryArtistTop100Cache = new Map<string, TrendingTrackItem[]>();
 

@@ -81,7 +81,7 @@ export interface TrendingTrackItem {
 
 const TRENDING_ORDER_STORAGE_KEY = "void-trending-language-order";
 const TRENDING_CACHE_PREFIX = "void-trending-cache-v5:";
-const JIOSAAVN_API_BASE = "https://elitejiosaavn-api.vercel.app/api";
+const JIOSAAVN_API_BASE = "/__void_api/saavn";
 export const MOBILE_EXCLUDED_TRENDING_LANG_IDS = new Set<string>(["french", "spanish"]);
 
 export const TRENDING_LANGUAGES: readonly TrendingLanguage[] = [

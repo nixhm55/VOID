@@ -1,6 +1,7 @@
 {
   "buildCommand": "pnpm build",
   "outputDirectory": "dist",
+  "regions": ["bom1"],
   "rewrites": [
     {
       "source": "/__void_api/:path*",
