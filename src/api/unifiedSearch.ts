@@ -63,17 +63,48 @@ export async function searchAllProviders(
   }
 
   const signal = options?.signal;
-  const accumulated: SearchResult[] = [];
+  const resultsByProvider: SearchResult[][] = PROVIDERS.map(() => []);
+  let jioSaavnSettled = false;
 
-  const tasks = PROVIDERS.map(async (provider) => {
-    const items = await provider.run(cleanQuery, signal);
-    if (!signal?.aborted && Array.isArray(items) && items.length > 0) {
-      accumulated.push(...items);
-      if (options?.onPartialResults) {
-        options.onPartialResults(deduplicateAndSortSearchResults(accumulated, cleanQuery));
+  const getOrderedAccumulated = (): SearchResult[] => {
+    const flat: SearchResult[] = [];
+    for (let i = 0; i < PROVIDERS.length; i++) {
+      if (resultsByProvider[i].length > 0) {
+        flat.push(...resultsByProvider[i]);
       }
     }
-    return { provider: provider.name, items };
+    return deduplicateAndSortSearchResults(flat, cleanQuery);
+  };
+
+  const tasks = PROVIDERS.map(async (provider, providerIdx) => {
+    try {
+      const items = await provider.run(cleanQuery, signal);
+      if (!signal?.aborted && Array.isArray(items) && items.length > 0) {
+        resultsByProvider[providerIdx] = items;
+        if (providerIdx === 0) {
+          jioSaavnSettled = true;
+        }
+        if (options?.onPartialResults && jioSaavnSettled) {
+          options.onPartialResults(getOrderedAccumulated());
+        }
+      } else if (providerIdx === 0) {
+        jioSaavnSettled = true;
+        if (options?.onPartialResults) {
+          const current = getOrderedAccumulated();
+          if (current.length > 0) options.onPartialResults(current);
+        }
+      }
+      return { provider: provider.name, items: items || [] };
+    } catch (err) {
+      if (providerIdx === 0) {
+        jioSaavnSettled = true;
+        if (options?.onPartialResults) {
+          const current = getOrderedAccumulated();
+          if (current.length > 0) options.onPartialResults(current);
+        }
+      }
+      throw err;
+    }
   });
 
   const settled = await Promise.allSettled(tasks);
@@ -99,6 +130,6 @@ export async function searchAllProviders(
     return { results: [], outcomes };
   }
 
-  const finalResults = deduplicateAndSortSearchResults(accumulated, cleanQuery);
+  const finalResults = getOrderedAccumulated();
   return { results: finalResults, outcomes };
 }

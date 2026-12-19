@@ -209,66 +209,72 @@ async function fetchJioMirror(
   const onExternalAbort = () => controller.abort();
   externalSignal?.addEventListener("abort", onExternalAbort, { once: true });
 
+  const targetUrl = `${baseUrl}/search/songs?query=${encodeURIComponent(cleanQuery)}&page=1&limit=${limit}`;
+  const urlsToTry = baseUrl.startsWith("/__void_api/")
+    ? [targetUrl]
+    : [targetUrl, `/__void_api/proxy?url=${encodeURIComponent(targetUrl)}`];
+
   try {
-    const response = await fetch(
-      `${baseUrl}/search/songs?query=${encodeURIComponent(cleanQuery)}&page=1&limit=${limit}`,
-      { signal: controller.signal }
-    );
+    for (const url of urlsToTry) {
+      if (controller.signal.aborted) break;
+      try {
+        const response = await fetch(url, { signal: controller.signal });
+        if (!response.ok) continue;
 
-    if (!response.ok) {
-      return [];
+        const json = await response.json();
+        const songs: JioSong[] = Array.isArray(json?.data?.results)
+          ? json.data.results
+          : Array.isArray(json?.results)
+            ? json.results
+            : [];
+
+        if (!Array.isArray(songs) || songs.length === 0) continue;
+
+        const normalized: SearchResult[] = [];
+
+        for (const song of songs) {
+          const id = String(song?.id || "").trim();
+          const variant = selectBestDownloadVariant(song);
+          if (!id || !variant || !variant.url) continue;
+
+          const bitrate = variant.bitrate;
+          const formatHint = variant.qualityLabel || "AAC";
+          const qualityBadge = detectTrackQuality(variant.url, formatHint, bitrate, {
+            codecHint: "AAC",
+            mimeTypeHint: "audio/mp4",
+            providerVerified: Boolean(bitrate),
+          });
+
+          const rawSongName = decodeHtmlEntities(String(song.name || song.title || "Unknown Song"));
+          normalized.push({
+            id,
+            name: cleanCanonicalTrackTitle(rawSongName) || rawSongName,
+            album: cleanCanonicalTrackTitle(getAlbum(song)) || getAlbum(song),
+            artist: getArtist(song),
+            image: getImage(song),
+            downloadUrl: variant.url,
+            duration: Number(song.duration) || 0,
+            source: "JioSaavn",
+            qualityBadge,
+            bitrate,
+            codec: "AAC",
+            mimeType: "audio/mp4",
+            format: variant.qualityLabel ? `MP4 (${variant.qualityLabel})` : "MP4/AAC",
+            qualityVerified: Boolean(bitrate),
+            fallbackUrls: variant.fallbackUrls,
+            language: typeof song.language === "string" ? song.language.toLowerCase().trim() : undefined,
+            label: typeof song.label === "string" ? decodeHtmlEntities(song.label) : undefined,
+          });
+        }
+
+        if (normalized.length > 0) {
+          return normalized;
+        }
+      } catch {
+        // Try proxy or next mirror
+      }
     }
 
-    const json = await response.json();
-    const songs: JioSong[] = Array.isArray(json?.data?.results)
-      ? json.data.results
-      : Array.isArray(json?.results)
-        ? json.results
-        : [];
-
-    if (!Array.isArray(songs)) {
-      return [];
-    }
-
-    const normalized: SearchResult[] = [];
-
-    for (const song of songs) {
-      const id = String(song?.id || "").trim();
-      const variant = selectBestDownloadVariant(song);
-      if (!id || !variant || !variant.url) continue;
-
-      const bitrate = variant.bitrate;
-      const formatHint = variant.qualityLabel || "AAC";
-      const qualityBadge = detectTrackQuality(variant.url, formatHint, bitrate, {
-        codecHint: "AAC",
-        mimeTypeHint: "audio/mp4",
-        providerVerified: Boolean(bitrate),
-      });
-
-      const rawSongName = decodeHtmlEntities(String(song.name || song.title || "Unknown Song"));
-      normalized.push({
-        id,
-        name: cleanCanonicalTrackTitle(rawSongName) || rawSongName,
-        album: cleanCanonicalTrackTitle(getAlbum(song)) || getAlbum(song),
-        artist: getArtist(song),
-        image: getImage(song),
-        downloadUrl: variant.url,
-        duration: Number(song.duration) || 0,
-        source: "JioSaavn",
-        qualityBadge,
-        bitrate,
-        codec: "AAC",
-        mimeType: "audio/mp4",
-        format: variant.qualityLabel ? `MP4 (${variant.qualityLabel})` : "MP4/AAC",
-        qualityVerified: Boolean(bitrate),
-        fallbackUrls: variant.fallbackUrls,
-        language: typeof song.language === "string" ? song.language.toLowerCase().trim() : undefined,
-        label: typeof song.label === "string" ? decodeHtmlEntities(song.label) : undefined,
-      });
-    }
-
-    return normalized;
-  } catch {
     return [];
   } finally {
     clearTimeout(timeout);
@@ -282,7 +288,7 @@ async function fetchJioMirror(
 export async function searchJioSaavn(
   query: string,
   externalSignal?: AbortSignal,
-  limit = 20
+  limit = 40
 ): Promise<SearchResult[]> {
   const cleanQuery = query.trim();
   if (!cleanQuery) return [];

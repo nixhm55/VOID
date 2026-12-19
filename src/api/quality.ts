@@ -587,8 +587,14 @@ export function getQualitySortRank(result: Pick<SearchResult, 'qualityBadge' | '
  * 4. Audio quality tier & bitrate as tie-breaker.
  */
 export function compareResultsByQuality(a: SearchResult, b: SearchResult, query?: string): number {
-  const providerDiff = getProviderPriorityRank(a.source, a) - getProviderPriorityRank(b.source, b);
-  if (providerDiff !== 0) return providerDiff;
+  const rankA = getProviderPriorityRank(a.source, a);
+  const rankB = getProviderPriorityRank(b.source, b);
+  if (rankA !== rankB) return rankA - rankB;
+
+  // Preserve JioSaavn's original popularity-ranked API order
+  if (rankA === 1) {
+    return 0;
+  }
 
   if (query) {
     const relA = getSearchRelevanceScore(a, query);
