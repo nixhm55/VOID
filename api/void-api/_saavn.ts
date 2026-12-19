@@ -360,14 +360,29 @@ async function fetchJsonWithTimeout(url: string, timeoutMs = 4500, headers?: Rec
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════
- * PUBLIC SERVER FUNCTIONS (Official JioSaavn First + Multi-Mirror Failover)
+ * PUBLIC SERVER FUNCTIONS (Unofficial JioSaavn APIs FIRST + Official Backup)
  * ═══════════════════════════════════════════════════════════════════════════ */
 
 export async function saavnSearchSongs(query: string, page = 1, limit = 20): Promise<any[]> {
   const cleanQuery = String(query || '').trim();
   if (!cleanQuery) return [];
 
-  // 1. Official JioSaavn API directly (zero third-party dependency)
+  // 1. Unofficial JioSaavn APIs FIRST (full catalog & best popularity ranking)
+  for (const base of BACKUP_SAAVN_MIRRORS) {
+    const data = await fetchJsonWithTimeout(
+      `${base}/search/songs?query=${encodeURIComponent(cleanQuery)}&page=${page}&limit=${limit}`,
+      4200,
+      { 'User-Agent': SAAVN_HEADERS['User-Agent'], Accept: 'application/json' }
+    );
+    const list = Array.isArray(data?.data?.results)
+      ? data.data.results
+      : Array.isArray(data?.results)
+        ? data.results
+        : [];
+    if (list.length > 0) return list;
+  }
+
+  // 2. Official JioSaavn API as last-resort backup
   const officialUrl =
     `${OFFICIAL_SAAVN_API}?__call=search.getResults&_format=json&_marker=0&api_version=4&ctx=web6dot0` +
     `&q=${encodeURIComponent(cleanQuery)}&p=${Math.max(1, page)}&n=${Math.min(50, Math.max(1, limit))}`;
@@ -381,11 +396,17 @@ export async function saavnSearchSongs(query: string, page = 1, limit = 20): Pro
     }
   }
 
-  // 2. Automatic multi-mirror failover
+  return [];
+}
+
+export async function saavnSearchArtists(query: string, limit = 5): Promise<any[]> {
+  const cleanQuery = String(query || '').trim();
+  if (!cleanQuery) return [];
+
   for (const base of BACKUP_SAAVN_MIRRORS) {
     const data = await fetchJsonWithTimeout(
-      `${base}/search/songs?query=${encodeURIComponent(cleanQuery)}&page=${page}&limit=${limit}`,
-      3500,
+      `${base}/search/artists?query=${encodeURIComponent(cleanQuery)}&limit=${limit}`,
+      3800,
       { 'User-Agent': SAAVN_HEADERS['User-Agent'], Accept: 'application/json' }
     );
     const list = Array.isArray(data?.data?.results)
@@ -395,13 +416,6 @@ export async function saavnSearchSongs(query: string, page = 1, limit = 20): Pro
         : [];
     if (list.length > 0) return list;
   }
-
-  return [];
-}
-
-export async function saavnSearchArtists(query: string, limit = 5): Promise<any[]> {
-  const cleanQuery = String(query || '').trim();
-  if (!cleanQuery) return [];
 
   const officialUrl =
     `${OFFICIAL_SAAVN_API}?__call=search.getArtistResults&_format=json&_marker=0&api_version=4&ctx=web6dot0` +
@@ -412,26 +426,26 @@ export async function saavnSearchArtists(query: string, limit = 5): Promise<any[
     if (normalized.length > 0) return normalized;
   }
 
-  for (const base of BACKUP_SAAVN_MIRRORS) {
-    const data = await fetchJsonWithTimeout(
-      `${base}/search/artists?query=${encodeURIComponent(cleanQuery)}&limit=${limit}`,
-      3200,
-      { 'User-Agent': SAAVN_HEADERS['User-Agent'], Accept: 'application/json' }
-    );
-    const list = Array.isArray(data?.data?.results)
-      ? data.data.results
-      : Array.isArray(data?.results)
-        ? data.results
-        : [];
-    if (list.length > 0) return list;
-  }
-
   return [];
 }
 
 export async function saavnArtistSongs(artistId: string, page = 0): Promise<any[]> {
   const cleanId = String(artistId || '').trim();
   if (!cleanId) return [];
+
+  for (const base of BACKUP_SAAVN_MIRRORS) {
+    const data = await fetchJsonWithTimeout(
+      `${base}/artists/${encodeURIComponent(cleanId)}/songs?page=${page}&sortBy=popularity&sortOrder=desc`,
+      4000,
+      { 'User-Agent': SAAVN_HEADERS['User-Agent'], Accept: 'application/json' }
+    );
+    const list = Array.isArray(data?.data?.songs)
+      ? data.data.songs
+      : Array.isArray(data?.data?.results)
+        ? data.data.results
+        : [];
+    if (list.length > 0) return list;
+  }
 
   const officialUrl =
     `${OFFICIAL_SAAVN_API}?__call=artist.getArtistPageDetails&_format=json&_marker=0&api_version=4&ctx=web6dot0` +
@@ -443,26 +457,22 @@ export async function saavnArtistSongs(artistId: string, page = 0): Promise<any[
     if (normalized.length > 0) return normalized;
   }
 
-  for (const base of BACKUP_SAAVN_MIRRORS) {
-    const data = await fetchJsonWithTimeout(
-      `${base}/artists/${encodeURIComponent(cleanId)}/songs?page=${page}&sortBy=popularity&sortOrder=desc`,
-      3500,
-      { 'User-Agent': SAAVN_HEADERS['User-Agent'], Accept: 'application/json' }
-    );
-    const list = Array.isArray(data?.data?.songs)
-      ? data.data.songs
-      : Array.isArray(data?.data?.results)
-        ? data.data.results
-        : [];
-    if (list.length > 0) return list;
-  }
-
   return [];
 }
 
 export async function saavnGetSongById(songId: string): Promise<any | null> {
   const cleanId = String(songId || '').trim();
   if (!cleanId) return null;
+
+  for (const base of BACKUP_SAAVN_MIRRORS) {
+    const data = await fetchJsonWithTimeout(
+      `${base}/songs/${encodeURIComponent(cleanId)}`,
+      3800,
+      { 'User-Agent': SAAVN_HEADERS['User-Agent'], Accept: 'application/json' }
+    );
+    const song = Array.isArray(data?.data) ? data.data[0] : data?.data;
+    if (song) return song;
+  }
 
   const officialUrl =
     `${OFFICIAL_SAAVN_API}?__call=song.getDetails&_format=json&_marker=0&api_version=4&ctx=web6dot0` +
@@ -474,16 +484,6 @@ export async function saavnGetSongById(songId: string): Promise<any | null> {
   if (rawSong) {
     const normalized = normalizeOfficialSong(rawSong);
     if (normalized) return normalized;
-  }
-
-  for (const base of BACKUP_SAAVN_MIRRORS) {
-    const data = await fetchJsonWithTimeout(
-      `${base}/songs/${encodeURIComponent(cleanId)}`,
-      3200,
-      { 'User-Agent': SAAVN_HEADERS['User-Agent'], Accept: 'application/json' }
-    );
-    const song = Array.isArray(data?.data) ? data.data[0] : data?.data;
-    if (song) return song;
   }
 
   return null;

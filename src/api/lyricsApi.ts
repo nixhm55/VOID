@@ -31,10 +31,11 @@ interface CachedLyricsEntry {
 }
 
 const JIOSAAVN_MIRRORS = [
-  "/__void_api/saavn",
   "https://saavn.sumit.co/api",
   "https://saavn.dev/api",
+  "https://jiosaavn-api-privatecvc2.vercel.app",
   "https://elitejiosaavn-api.vercel.app/api",
+  "/__void_api/saavn",
 ];
 const LYRICS_STORAGE_KEY = "void-lyrics-cache-v6";
 const memoryLyricsCache = new Map<string, CachedLyricsEntry>();
